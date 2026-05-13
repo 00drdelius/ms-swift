@@ -179,13 +179,27 @@ def _topk_from_router_logits(module, hidden_states: torch.Tensor, router_logits:
 # ---------------------------------------------------------------------------
 
 
-def npu_apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
+# def npu_apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
+#     """Applies Rotary Position Embedding to the query and key tensors."""
+#     unsqueeze_dim = _resolve_unsqueeze_dim(position_ids, unsqueeze_dim)
+#     cos = cos.unsqueeze(unsqueeze_dim)
+#     sin = sin.unsqueeze(unsqueeze_dim)
+#     q_embed = torch_npu.npu_rotary_mul(q, cos, sin)
+#     k_embed = torch_npu.npu_rotary_mul(k, cos, sin)
+#     return q_embed, k_embed
+
+#NOTE https://github.com/modelscope/ms-swift/issues/9329
+def npu_apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=-2):
     """Applies Rotary Position Embedding to the query and key tensors."""
     unsqueeze_dim = _resolve_unsqueeze_dim(position_ids, unsqueeze_dim)
-    cos = cos.unsqueeze(unsqueeze_dim)
+    cos = cos.unsqueeze(unsqueeze_dim) #[1SD]->[1S1D]
     sin = sin.unsqueeze(unsqueeze_dim)
+    q=q.transpose(1,2).contiguous() # [BNSD] -> [BSND]
+    k=k.transpose(1,2).contiguous()
     q_embed = torch_npu.npu_rotary_mul(q, cos, sin)
     k_embed = torch_npu.npu_rotary_mul(k, cos, sin)
+    q_embed=q_embed.transpose(1,2).contiguous() # [BSND] -> [BNSD]
+    k_embed=k_embed.transpose(1,2).contiguous()
     return q_embed, k_embed
 
 
@@ -226,12 +240,16 @@ class NpuQwen3_5RMSNorm(nn.Module):
         return f'{tuple(self.weight.shape)}, eps={self.eps}'
 
 
-def npu_apply_rotary_pos_emb_qwen3_5(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
+def npu_apply_rotary_pos_emb_qwen3_5(q, k, cos, sin, position_ids=None, unsqueeze_dim=-2):
     unsqueeze_dim = _resolve_unsqueeze_dim(position_ids, unsqueeze_dim)
-    cos = cos.unsqueeze(unsqueeze_dim)
+    cos = cos.unsqueeze(unsqueeze_dim) #[1SD] -> [1S1D]
     sin = sin.unsqueeze(unsqueeze_dim)
 
     rotary_dim = cos.shape[-1]
+
+    q=q.transpose(1,2).contiguous() # [BNSD] -> [BSND]
+    k=k.transpose(1,2).contiguous()
+
     q_rot, q_pass = q[..., :rotary_dim], q[..., rotary_dim:]
     k_rot, k_pass = k[..., :rotary_dim], k[..., rotary_dim:]
 
@@ -240,6 +258,10 @@ def npu_apply_rotary_pos_emb_qwen3_5(q, k, cos, sin, position_ids=None, unsqueez
 
     q_embed = torch.cat([q_rot, q_pass], dim=-1)
     k_embed = torch.cat([k_rot, k_pass], dim=-1)
+
+    q_embed=q_embed.transpose(1,2).contiguous() # [BSND] -> [BNSD]
+    k_embed=k_embed.transpose(1,2).contiguous()
+
     return q_embed, k_embed
 
 
